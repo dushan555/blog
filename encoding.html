@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>中文乱码 UTF-8 / GBK 转换工具</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+                   "PingFang SC", Arial, sans-serif;
+      background: #f5f7fb;
+      color: #1f2937;
+    }
+    .wrap {
+      max-width: 1000px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 8px 30px rgba(0,0,0,.06);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+    }
+    .desc {
+      margin: 0 0 22px;
+      color: #6b7280;
+      line-height: 1.7;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .panel label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    textarea {
+      width: 100%;
+      min-height: 260px;
+      resize: vertical;
+      border: 1px solid #d1d5db;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 16px;
+      line-height: 1.6;
+      outline: none;
+      transition: .2s;
+      background: #fff;
+    }
+    textarea:focus {
+      border-color: #4f46e5;
+      box-shadow: 0 0 0 3px rgba(79,70,229,.12);
+    }
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 18px 0;
+    }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 16px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: .15s;
+    }
+    button:hover { transform: translateY(-1px); }
+    .primary { background: #4f46e5; color: #fff; }
+    .secondary { background: #111827; color: #fff; }
+    .light { background: #eef2ff; color: #3730a3; }
+    .danger { background: #fee2e2; color: #991b1b; }
+    .status {
+      min-height: 24px;
+      margin-top: 8px;
+      font-size: 14px;
+      color: #6b7280;
+    }
+    .ok { color: #047857; }
+    .err { color: #b91c1c; }
+    .example {
+      margin-top: 22px;
+      padding: 14px 16px;
+      background: #f9fafb;
+      border-radius: 10px;
+      color: #4b5563;
+      line-height: 1.8;
+      word-break: break-all;
+    }
+    code {
+      background: #eef2f7;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: 1fr; }
+      textarea { min-height: 180px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>中文乱码转换工具</h1>
+    <p class="desc">
+      用于修复常见的 UTF-8 中文被错误按 GBK / GB18030 解码后产生的乱码。
+      全部处理都在浏览器本地完成。
+    </p>
+
+    <div class="grid">
+      <div class="panel">
+        <label for="input">输入</label>
+        <textarea id="input" placeholder=""></textarea>
+      </div>
+      <div class="panel">
+        <label for="output">输出</label>
+        <textarea id="output" readonly placeholder=""></textarea>
+      </div>
+    </div>
+
+    <div class="buttons">
+      <button class="primary" id="repairBtn">乱码 → UTF-8 中文</button>
+      <button class="secondary" id="reverseBtn">UTF-8 中文 → 乱码</button>
+      <button class="light" id="swapBtn">交换输入/输出</button>
+      <button class="light" id="copyBtn">复制结果</button>
+      <button class="danger" id="clearBtn">清空</button>
+    </div>
+
+    <div id="status" class="status">正在初始化 GB18030 字符映射……</div>
+
+  </div>
+</div>
+
+<script>
+(() => {
+  const input = document.getElementById('input');
+  const output = document.getElementById('output');
+  const status = document.getElementById('status');
+
+  let reverseMap = null;
+  let decoder18030 = null;
+
+  function setStatus(text, type = '') {
+    status.textContent = text;
+    status.className = 'status ' + type;
+  }
+
+  function initEncodingMap() {
+    try {
+      decoder18030 = new TextDecoder('gb18030', { fatal: true });
+    } catch (e) {
+      setStatus(
+        '当前浏览器不支持 GB18030 TextDecoder，请使用最新版 Chrome / Edge / Firefox。',
+        'err'
+      );
+      return false;
+    }
+
+    reverseMap = new Map();
+
+    // ASCII 单字节
+    for (let b = 0; b <= 0x7F; b++) {
+      reverseMap.set(String.fromCharCode(b), [b]);
+    }
+
+    // 尝试单字节扩展字符
+    for (let b = 0x80; b <= 0xFF; b++) {
+      try {
+        const s = decoder18030.decode(new Uint8Array([b]));
+        if (s && s !== '\uFFFD' && [...s].length === 1 && !reverseMap.has(s)) {
+          reverseMap.set(s, [b]);
+        }
+      } catch (_) {}
+    }
+
+    // GBK / GB18030 双字节区域。
+    // 这已经覆盖绝大多数“UTF-8 被错误按 GBK 解码”的乱码恢复场景，
+    // 包括部分私用区字符。
+    for (let lead = 0x81; lead <= 0xFE; lead++) {
+      for (let trail = 0x40; trail <= 0xFE; trail++) {
+        if (trail === 0x7F) continue;
+
+        try {
+          const bytes = new Uint8Array([lead, trail]);
+          const s = decoder18030.decode(bytes);
+
+          if (s && s !== '\uFFFD' && [...s].length === 1 && !reverseMap.has(s)) {
+            reverseMap.set(s, [lead, trail]);
+          }
+        } catch (_) {}
+      }
+    }
+
+    setStatus('已就绪。可直接粘贴乱码进行转换。', 'ok');
+    return true;
+  }
+
+  function encodeAsGB18030Bytes(text) {
+    if (!reverseMap) {
+      throw new Error('字符映射尚未初始化。');
+    }
+
+    const bytes = [];
+
+    for (const ch of text) {
+      const mapped = reverseMap.get(ch);
+
+      if (!mapped) {
+        const cp = ch.codePointAt(0).toString(16).toUpperCase();
+        throw new Error(
+          `字符“${ch}”(U+${cp}) 无法通过当前双字节 GB18030 映射还原。`
+        );
+      }
+
+      bytes.push(...mapped);
+    }
+
+    return new Uint8Array(bytes);
+  }
+
+  function repairMojibake(text) {
+    const bytes = encodeAsGB18030Bytes(text);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  }
+
+  function makeMojibake(text) {
+    if (!decoder18030) {
+      throw new Error('GB18030 解码器尚未初始化。');
+    }
+
+    const utf8Bytes = new TextEncoder().encode(text);
+    return decoder18030.decode(utf8Bytes);
+  }
+
+  document.getElementById('repairBtn').addEventListener('click', () => {
+    try {
+      if (!input.value) {
+        output.value = '';
+        setStatus('请输入需要转换的文字。');
+        return;
+      }
+
+      output.value = repairMojibake(input.value);
+      setStatus('转换成功：乱码已还原为 UTF-8 中文。', 'ok');
+    } catch (e) {
+      output.value = '';
+      setStatus('转换失败：' + e.message, 'err');
+    }
+  });
+
+  document.getElementById('reverseBtn').addEventListener('click', () => {
+    try {
+      if (!input.value) {
+        output.value = '';
+        setStatus('请输入需要转换的文字。');
+        return;
+      }
+
+      output.value = makeMojibake(input.value);
+      setStatus('反向转换完成。', 'ok');
+    } catch (e) {
+      output.value = '';
+      setStatus('转换失败：' + e.message, 'err');
+    }
+  });
+
+  document.getElementById('swapBtn').addEventListener('click', () => {
+    const a = input.value;
+    input.value = output.value;
+    output.value = a;
+    setStatus('已交换输入和输出。');
+  });
+
+  document.getElementById('copyBtn').addEventListener('click', async () => {
+    if (!output.value) {
+      setStatus('当前没有可复制的结果。');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(output.value);
+      setStatus('结果已复制到剪贴板。', 'ok');
+    } catch (_) {
+      output.select();
+      document.execCommand('copy');
+      setStatus('结果已复制到剪贴板。', 'ok');
+    }
+  });
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    input.value = '';
+    output.value = '';
+    setStatus('已清空。');
+    input.focus();
+  });
+
+  // Ctrl / Cmd + Enter 快速修复
+  input.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      document.getElementById('repairBtn').click();
+    }
+  });
+
+  // 初始化后自动转换页面中的示例
+  setTimeout(() => {
+    if (initEncodingMap()) {
+      try {
+        output.value = repairMojibake(input.value);
+      } catch (_) {}
+    }
+  }, 0);
+})();
+</script>
+</body>
+</html>
